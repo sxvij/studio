@@ -23,7 +23,7 @@ echo "== snapshot claude-$(date +%Y%m%d)-$reason"
 ssh "$HOST" pct snapshot "$CT" "claude-$(date +%Y%m%d)-$reason" >/dev/null
 
 echo "== stage and test $rev"
-git archive --format=tar HEAD app www server tests | ssh "$HOST" "pct exec $CT -- bash -c 'rm -rf /root/studio-stage && mkdir /root/studio-stage && tar -C /root/studio-stage -xf - && cd /root/studio-stage && python3 -B server/test_access_gate.py 2>&1 | tail -1 && python3 -B -W ignore tests/test_studio.py 2>&1 | tail -3'"
+git archive --format=tar HEAD app server tests | ssh "$HOST" "pct exec $CT -- bash -c 'rm -rf /root/studio-stage && mkdir /root/studio-stage && tar -C /root/studio-stage -xf - && cd /root/studio-stage && python3 -B -W ignore tests/test_studio.py 2>&1 | tail -3'"
 
 echo "== install"
 ssh "$HOST" "pct exec $CT -- bash -s" <<EOS
@@ -31,7 +31,7 @@ set -e
 S=/root/studio-stage
 id studio >/dev/null 2>&1 || useradd --system --home-dir /var/lib/studio --shell /usr/sbin/nologin studio
 install -d -o studio -g studio -m 0750 /var/lib/studio /var/lib/studio/tmp /var/lib/studio/models
-install -d -m 0755 /opt/studio /opt/studio/gate /etc/studio
+install -d -m 0755 /opt/studio /etc/studio
 if [ ! -x /opt/studio/venv/bin/python ]; then
   python3 -m venv --system-site-packages /opt/studio/venv
   /opt/studio/venv/bin/pip install -q onnxruntime numpy
@@ -41,36 +41,36 @@ if [ ! -f \$M ]; then
   curl -sSfL --retry 3 -o \$M.part https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx
   echo "fc16ebd8b0c10d971d3513d564d01e29  \$M.part" | md5sum -c --quiet && mv \$M.part \$M && chown studio:studio \$M
 fi
-rm -rf /opt/studio/app.new /opt/studio/www.new
-cp -r \$S/app /opt/studio/app.new && cp -r \$S/www /opt/studio/www.new
-rm -rf /opt/studio/app.old /opt/studio/www.old
-[ -d /opt/studio/app ] && mv /opt/studio/app /opt/studio/app.old; [ -d /opt/studio/www ] && mv /opt/studio/www /opt/studio/www.old
-mv /opt/studio/app.new /opt/studio/app && mv /opt/studio/www.new /opt/studio/www
-chmod -R a+rX /opt/studio/app /opt/studio/www
-install -m 644 \$S/server/access_gate.py /opt/studio/gate/access_gate.py
+rm -rf /opt/studio/app.new
+cp -r \$S/app /opt/studio/app.new
+rm -rf /opt/studio/app.old
+[ -d /opt/studio/app ] && mv /opt/studio/app /opt/studio/app.old
+mv /opt/studio/app.new /opt/studio/app
+chmod -R a+rX /opt/studio/app
 echo "$rev" > /opt/studio/REVISION
-[ -f /etc/studio/gate.env ] || printf 'CF_ACCESS_TEAM=sxvij\nCF_ACCESS_AUD=\n' > /etc/studio/gate.env
+rm -f /etc/studio/gate.env   # the Cloudflare Access gate went with the cut (2026-12-17)
 [ -f /etc/studio/env ] || printf 'AI_URL=http://192.168.1.193:11500\nAI_TOKEN=\n' > /etc/studio/env
 chown root:studio /etc/studio/env && chmod 0640 /etc/studio/env
 if ! cmp -s \$S/server/nftables.conf /etc/nftables.conf; then
   nft -c -f \$S/server/nftables.conf && cp -p /etc/nftables.conf /etc/nftables.conf.bak-\$(date +%Y%m%d%H%M) 2>/dev/null || true
   install -m 644 \$S/server/nftables.conf /etc/nftables.conf && systemctl enable --now nftables >/dev/null 2>&1 && nft -f /etc/nftables.conf
 fi
-install -m 644 \$S/server/studio.service \$S/server/studio-gate.service \$S/server/cloudflared-studio.service /etc/systemd/system/
-install -m 644 \$S/server/nginx.conf /etc/nginx/sites-available/studio
-ln -sf ../sites-available/studio /etc/nginx/sites-enabled/studio; rm -f /etc/nginx/sites-enabled/default
+# the cut (2026-12-17): the Access route on :8120 (nginx, studio-gate, cloudflared-studio) is stopped and removed here
+systemctl disable --now studio-gate cloudflared-studio nginx >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/studio-gate.service /etc/systemd/system/cloudflared-studio.service
+rm -f /etc/nginx/sites-enabled/studio /etc/nginx/sites-available/studio
+rm -rf /opt/studio/gate /opt/studio/www /opt/studio/www.old
+install -m 644 \$S/server/studio.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now studio-gate studio >/dev/null 2>&1; systemctl restart studio-gate studio
-nginx -t 2>&1 | tail -1 && systemctl enable nginx >/dev/null 2>&1 && systemctl restart nginx
-if [ -s /etc/cloudflared/studio.env ] && command -v cloudflared >/dev/null; then systemctl enable --now cloudflared-studio >/dev/null 2>&1; else echo "tunnel token not set yet (/etc/cloudflared/studio.env)"; fi
+systemctl enable --now studio >/dev/null 2>&1; systemctl restart studio
 grep -q '^AI_TOKEN=cai_' /etc/studio/env || echo "WARNING: no Centre AI token in /etc/studio/env (deploy once with --token)"
 sleep 2
-systemctl is-active studio studio-gate nginx | tr '\n' ' '; echo
-curl -s -o /dev/null -w "page (local) %{http_code}\n" http://127.0.0.1:8120/
-curl -s -o /dev/null -w "api (local) %{http_code}\n" http://127.0.0.1:8120/api/config
-curl -s -o /dev/null -w "through Cloudflare without a token %{http_code} (want 403)\n" -H "cf-ray: x" http://127.0.0.1:8120/
-curl -s -o /dev/null -w "api through Cloudflare without a token %{http_code} (want 403)\n" -H "cf-ray: x" http://127.0.0.1:8120/api/items
-curl -s -o /dev/null -w "write without X-Studio %{http_code} (want 400)\n" -X POST -H "Content-Type: application/json" -d '{}' http://127.0.0.1:8120/api/generate
+systemctl is-active studio | tr '\n' ' '; echo
+curl -s -o /dev/null -w "from CT 114 itself, no gate (refused, want 403) %{http_code}\n" http://192.168.1.200:8122/api/config
 rm -rf \$S
 EOS
+# the gateway on CT 113 is the only caller: with the portal secret 200, without it 403 (read in the container; never printed)
+with_secret=$(ssh "$HOST" "pct exec 113 -- sh -c 'curl -s -o /dev/null -w %{http_code} -H \"X-Portal-Gate: \$(cat /etc/portal/studio.secret)\" http://192.168.1.200:8122/api/config'")
+without=$(ssh "$HOST" "pct exec 113 -- curl -s -o /dev/null -w %{http_code} http://192.168.1.200:8122/api/config")
+echo "from CT 113 with the portal secret $with_secret (want 200); without it $without (want 403)"
 echo "== deployed $rev"
