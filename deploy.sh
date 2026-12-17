@@ -70,7 +70,7 @@ curl -s -o /dev/null -w "from CT 114 itself, no gate (refused, want 403) %{http_
 rm -rf \$S
 EOS
 # the gateway on CT 113 is the only caller: with the portal secret 200, without it 403 (read in the container; never printed)
-with_secret=$(ssh "$HOST" "pct exec 113 -- sh -c 'curl -s -o /dev/null -w %{http_code} -H \"X-Portal-Gate: \$(cat /etc/portal/studio.secret)\" http://192.168.1.200:8122/api/config'")
+with_secret=$(ssh "$HOST" "pct exec 113 -- sh -c 'f=\$(mktemp); umask 077; printf \"X-Portal-Gate: %s\\n\" \"\$(cat /etc/portal/studio.secret)\" > \$f; curl -s -o /dev/null -w %{http_code} -H @\$f http://192.168.1.200:8122/api/config; rm -f \$f'")
 without=$(ssh "$HOST" "pct exec 113 -- curl -s -o /dev/null -w %{http_code} http://192.168.1.200:8122/api/config")
 echo "from CT 113 with the portal secret $with_secret (want 200); without it $without (want 403)"
 echo "== deployed $rev"
