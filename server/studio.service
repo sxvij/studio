@@ -7,7 +7,8 @@ User=studio
 Group=studio
 WorkingDirectory=/opt/studio
 EnvironmentFile=/etc/studio/env
-EnvironmentFile=-/etc/studio/portal.env   # PORTAL_GATE: the portal gateway's secret (root:studio 0640); missing = gateway refused
+# PORTAL_GATE (the portal gateway's secret, root:studio 0640) comes from /etc/studio/portal.env; without it the gateway is refused.
+EnvironmentFile=-/etc/studio/portal.env
 Environment=STUDIO_DATA=/var/lib/studio HOME=/var/lib/studio/tmp OMP_NUM_THREADS=3
 ExecStart=/opt/studio/venv/bin/python -m uvicorn app.main:app --host 192.168.1.200 --port 8122 --no-server-header --log-level warning
 Restart=on-failure
