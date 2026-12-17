@@ -1,7 +1,7 @@
 # Studio
 
-Image generation and editing for the store page, the Crapletics listing and marketing, at https://studio.sxvij.com
-behind Cloudflare Access. It runs in CT 114. The images come from Centre AI (CT 107), which runs SDXL on the GPU it
+Image generation and editing for the store page, the Crapletics listing and marketing. It runs in CT 114 as an API
+behind the portal (the Studio page, Apps > Studio, on portal.sxvij.com). The public studio.sxvij.com went at the cut (2026-12-17). The images come from Centre AI (CT 107), which runs SDXL on the GPU it
 shares with Tickdeck's and Flipdeck's language model.
 
 ## What it does
@@ -45,41 +45,34 @@ sent 2 images per request, so a chat request can get in between.
 | `/var/lib/studio/items`, `/var/lib/studio/thumbs` | PNGs and WebP thumbnails |
 | `/var/lib/studio/models/isnet-general-use.onnx` | background-removal model (MD5-checked against rembg's pin) |
 | `/etc/studio/env` | `AI_URL`, `AI_TOKEN` (Centre AI client `studio`: images allowed, background class), root:studio 0640 |
-| `/etc/studio/gate.env` | Cloudflare Access team and AUD for the gate |
 
 Units:
 
-- `studio` on 192.168.1.200:8122 (user studio); callers: CT 113 with the portal secret, local nginx
-- `studio-gate`, the Access JWT check, on 127.0.0.1:8121 (same code as the other apps)
-- `nginx` on 127.0.0.1:8120
-- `cloudflared-studio` (token in `/etc/cloudflared/studio.env`)
+- `studio` on 192.168.1.200:8122 (user studio); its only caller is CT 113 (the portal's gateway), with the portal secret
+  (`/etc/studio/portal.env`, root:studio 0640)
+- The cut (2026-12-17): studio.sxvij.com, its Access app and its tunnel are gone; the local nginx, the Access gate and
+  `cloudflared-studio` were stopped and removed (see `deploy.sh`)
 
 Firewall (`server/nftables.conf`): nothing comes in. On the LAN it can reach only the router, Centre AI
 (192.168.1.193:11500) and Wazuh.
 
 ## Security
 
-- Two layers: Cloudflare Access at the edge, and the gate, which refuses anything from Cloudflare without a valid
-  token. That fails closed until the AUD is set.
+- Studio is reached only through the portal (CT 113): the portal checks the owner's session, adds the per-app secret,
+  and the Studio API refuses every other caller and every request without the secret.
 - Writes need JSON and the `X-Studio: 1` header, so other sites can't trigger them.
 - The CSP allows no inline script.
 - Template text is HTML-escaped. Chromium renders only local files and has its network off.
 
 ## Use from CT 200 (scripts, Claude)
 
-The API answers locally without the gate. For example:
-
-```sh
-ssh pve 'pct exec 114 -- curl -s -X POST -H "Content-Type: application/json" -H "X-Studio: 1" \
-  -d "{\"prompt\":\"...\",\"n\":2}" http://127.0.0.1:8120/api/generate'
-```
-
-Then poll `GET /api/jobs` and fetch `GET /api/items/<id>/image`.
+The API takes calls only from CT 113 with the portal secret, so scripts on CT 200 cannot call it directly. Use the
+portal's Studio page (owner session), or the same routes under `/studio/api/` through the portal.
 
 ## Deploy and test
 
 ```sh
-./deploy.sh <reason>        # snapshot CT 114, run the tests in it, install, restart, check the gate
+./deploy.sh <reason>        # snapshot CT 114, run the tests in it, install, restart, check the gateway from CT 113
 python3 tests/test_studio.py   # inside CT 114 (needs fastapi, Pillow, chromium); deploy.sh runs it
 ```
 

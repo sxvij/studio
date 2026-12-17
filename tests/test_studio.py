@@ -74,7 +74,7 @@ class Units(unittest.TestCase):
 
 
 class Callers(unittest.TestCase):
-    """Who may call the API: CT 113's gateway with the secret; local nginx; nobody else."""
+    """Who may call the API: CT 113's gateway with the secret; nobody else (the local nginx went at the cut)."""
     def setUp(self):
         self.app = main.create_app(transport=httpx.MockTransport(FakeAI()))
 
@@ -87,9 +87,10 @@ class Callers(unittest.TestCase):
         self.assertEqual(self.get("192.168.1.158", {"X-Portal-Gate": "wrong"}), 403)
         self.assertEqual(self.get("192.168.1.158"), 403)
 
-    def test_local_nginx_passes_without_the_secret(self):
-        self.assertEqual(self.get("127.0.0.1"), 200)
-        self.assertEqual(self.get("192.168.1.200"), 200)
+    def test_local_addresses_are_refused_even_with_the_secret(self):
+        self.assertEqual(self.get("127.0.0.1", {"X-Portal-Gate": "test-gate-value"}), 403)
+        self.assertEqual(self.get("::1", {"X-Portal-Gate": "test-gate-value"}), 403)
+        self.assertEqual(self.get("192.168.1.200", {"X-Portal-Gate": "test-gate-value"}), 403)
 
     def test_other_addresses_are_refused_even_with_the_secret(self):
         self.assertEqual(self.get("192.168.1.50", {"X-Portal-Gate": "test-gate-value"}), 403)
@@ -100,7 +101,8 @@ class Api(unittest.TestCase):
     def setUp(self):
         self.ai = FakeAI()
         self.app = main.create_app(transport=httpx.MockTransport(self.ai))
-        self.c = TestClient(self.app, client=("127.0.0.1", 50000)).__enter__()   # a local caller (nginx), as in production
+        # the portal's gateway, as in production: its address and the per-app secret
+        self.c = TestClient(self.app, client=("192.168.1.158", 50000), headers={"X-Portal-Gate": "test-gate-value"}).__enter__()
 
     def tearDown(self):
         self.c.__exit__(None, None, None)
