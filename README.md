@@ -49,7 +49,7 @@ sent 2 images per request, so a chat request can get in between.
 
 Units:
 
-- `studio` on 127.0.0.1:8122 (user studio)
+- `studio` on 192.168.1.200:8122 (user studio); callers: CT 113 with the portal secret, local nginx
 - `studio-gate`, the Access JWT check, on 127.0.0.1:8121 (same code as the other apps)
 - `nginx` on 127.0.0.1:8120
 - `cloudflared-studio` (token in `/etc/cloudflared/studio.env`)

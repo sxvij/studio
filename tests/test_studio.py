@@ -1,7 +1,7 @@
 """Studio tests: python3 tests/test_studio.py  (in CT 114: needs fastapi, httpx, Pillow, chromium; no Centre AI)."""
 import base64, datetime, io, json, os, sys, tempfile, time, unittest
 tmp = tempfile.mkdtemp()
-os.environ.update(STUDIO_DATA=tmp, AI_TOKEN="test", AI_URL="http://ai")
+os.environ.update(STUDIO_DATA=tmp, AI_TOKEN="test", AI_URL="http://ai", PORTAL_GATE="test-gate-value")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import httpx
 from PIL import Image
@@ -73,11 +73,34 @@ class Units(unittest.TestCase):
         self.assertEqual(Image.open(io.BytesIO(out)).size, (660, 1434))
 
 
+class Callers(unittest.TestCase):
+    """Who may call the API: CT 113's gateway with the secret; local nginx; nobody else."""
+    def setUp(self):
+        self.app = main.create_app(transport=httpx.MockTransport(FakeAI()))
+
+    def get(self, peer, headers=None):
+        with TestClient(self.app, client=(peer, 40000)) as c:
+            return c.get("/api/config", headers=headers or {}).status_code
+
+    def test_gateway_needs_the_secret(self):
+        self.assertEqual(self.get("192.168.1.158", {"X-Portal-Gate": "test-gate-value"}), 200)
+        self.assertEqual(self.get("192.168.1.158", {"X-Portal-Gate": "wrong"}), 403)
+        self.assertEqual(self.get("192.168.1.158"), 403)
+
+    def test_local_nginx_passes_without_the_secret(self):
+        self.assertEqual(self.get("127.0.0.1"), 200)
+        self.assertEqual(self.get("192.168.1.200"), 200)
+
+    def test_other_addresses_are_refused_even_with_the_secret(self):
+        self.assertEqual(self.get("192.168.1.50", {"X-Portal-Gate": "test-gate-value"}), 403)
+        self.assertEqual(self.get("10.0.0.9", {"X-Portal-Gate": "test-gate-value"}), 403)
+
+
 class Api(unittest.TestCase):
     def setUp(self):
         self.ai = FakeAI()
         self.app = main.create_app(transport=httpx.MockTransport(self.ai))
-        self.c = TestClient(self.app).__enter__()
+        self.c = TestClient(self.app, client=("127.0.0.1", 50000)).__enter__()   # a local caller (nginx), as in production
 
     def tearDown(self):
         self.c.__exit__(None, None, None)

@@ -1,7 +1,7 @@
-"""Studio API (127.0.0.1:8122, behind nginx and the Cloudflare Access gate). Long work runs as jobs (Cloudflare cuts
+"""Studio API (192.168.1.200:8122: the portal gateway on CT 113, and the local nginx behind the Cloudflare Access gate). Long work runs as jobs (Cloudflare cuts
 requests at 100 s): POST returns the job, the page polls /api/jobs. Writes need JSON and the X-Studio: 1 header, so
 other sites can't trigger them with a form or a plain fetch."""
-import base64, binascii, io, logging, re
+import base64, binascii, io, logging, os, re, secrets
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -13,6 +13,13 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 SIZES = {"1024x1024": "Square", "1216x832": "Landscape", "1344x768": "Wide", "1536x640": "Banner", "832x1216": "Portrait",
          "768x1344": "Tall", "1152x896": "Photo landscape", "896x1152": "Photo portrait", "640x1536": "Skyscraper"}
 ID = re.compile(r"^[0-9]{8}-[0-9a-f]{8}$")
+# Who may call this API. The portal's gateway (CT 113) sends the per-app secret in X-Portal-Gate (PORTAL_GATE, from
+# /etc/studio/portal.env, never logged). Local requests come from this container's nginx, which has already checked the
+# Cloudflare Access token (the route to studio.sxvij.com; it goes when that hostname is cut). The firewall lets only CT 113
+# reach this port from the LAN. Any other address is refused.
+PORTAL_PEER = "192.168.1.158"
+LOCAL_PEERS = {"127.0.0.1", "::1", "192.168.1.200"}
+PORTAL_GATE = os.environ.get("PORTAL_GATE", "")
 
 
 def create_app(transport=None):
@@ -27,6 +34,15 @@ def create_app(transport=None):
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.worker = worker
+
+    @app.middleware("http")
+    async def callers(request: Request, call_next):
+        peer = request.client.host if request.client else ""
+        if peer in LOCAL_PEERS:
+            return await call_next(request)
+        if peer == PORTAL_PEER and PORTAL_GATE and secrets.compare_digest(request.headers.get("x-portal-gate", ""), PORTAL_GATE):
+            return await call_next(request)
+        return JSONResponse({"detail": "Not for this caller"}, status_code=403)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
